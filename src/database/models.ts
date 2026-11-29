@@ -50,6 +50,7 @@ import {
   TaskDependency,
   TaskDependencySchema,
 } from '../task-dependencies/schemas/task-dependency.schema';
+import { Tombstone, TombstoneSchema } from '../sync/schemas/tombstone.schema';
 import { Task, TaskSchema } from '../tasks/schemas/task.schema';
 import { UserSchema, UserSchemaName } from '../users/schemas/user.schema';
 import {
@@ -92,6 +93,7 @@ export const MODELS: ModelDefinition[] = [
   { name: Conversation.name, schema: ConversationSchema },
   { name: ChatMessage.name, schema: ChatMessageSchema },
   { name: PresenceSession.name, schema: PresenceSessionSchema },
+  { name: Tombstone.name, schema: TombstoneSchema },
 ];
 
 export const collectionOf = (model: ModelDefinition): string =>

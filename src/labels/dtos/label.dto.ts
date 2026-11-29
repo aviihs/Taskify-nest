@@ -1,4 +1,10 @@
-import { ApiProperty, ApiPropertyOptional, PartialType } from '@nestjs/swagger';
+import {
+  ApiProperty,
+  ApiPropertyOptional,
+  IntersectionType,
+  OmitType,
+  PartialType,
+} from '@nestjs/swagger';
 import {
   IsNotEmpty,
   IsOptional,
@@ -6,8 +12,9 @@ import {
   Matches,
   MaxLength,
 } from 'class-validator';
+import { BaseVersionDto, ClientIdDto } from '../../sync/versioning';
 
-export class CreateLabelDto {
+export class CreateLabelDto extends ClientIdDto {
   @ApiProperty({ example: 'Backend' })
   @IsString()
   @IsNotEmpty()
@@ -22,4 +29,7 @@ export class CreateLabelDto {
   color?: string;
 }
 
-export class UpdateLabelDto extends PartialType(CreateLabelDto) {}
+export class UpdateLabelDto extends IntersectionType(
+  PartialType(OmitType(CreateLabelDto, ['id'] as const)),
+  BaseVersionDto,
+) {}

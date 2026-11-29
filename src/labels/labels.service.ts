@@ -11,6 +11,15 @@ import { TransactionRunner } from '../common/database/transaction-runner';
 import { DomainEventPublisher } from '../common/events/domain-event-publisher';
 import { isDuplicateKeyError } from '../common/utils/mongo-errors';
 import { toObjectId, toObjectIds } from '../common/utils/query';
+import { TombstoneEntity } from '../sync/schemas/tombstone.schema';
+import { TombstonesService } from '../sync/tombstones.service';
+import {
+  idInUse,
+  versionConflict,
+  versionedUpdate,
+  versionFilter,
+  withoutSyncFields,
+} from '../sync/versioning';
 import { Task } from '../tasks/schemas/task.schema';
 import { WorkspaceAccessService } from '../workspaces/workspace-access.service';
 import { CreateLabelDto, UpdateLabelDto } from './dtos/label.dto';
@@ -27,6 +36,7 @@ export class LabelsService {
     private readonly access: WorkspaceAccessService,
     private readonly events: DomainEventPublisher,
     private readonly tx: TransactionRunner,
+    private readonly tombstones: TombstonesService,
   ) {}
 
   async list(userId: string, workspaceId: string): Promise<LabelRecord[]> {
@@ -53,14 +63,30 @@ export class LabelsService {
       workspaceId,
       Permission.LABEL_MANAGE,
     );
-    return this.saveUnique(async () => {
-      const label = await this.labelModel.create({
-        ...dto,
-        workspace: workspace._id,
-        createdBy: toObjectId(userId),
+    const { id, ...fields } = dto;
+    // A retried offline create: hand back what the first attempt made.
+    if (id) {
+      const replay = await this.findReplay(userId, workspace._id, id);
+      if (replay) return replay;
+    }
+    try {
+      return await this.saveUnique(async () => {
+        const label = await this.labelModel.create({
+          ...fields,
+          ...(id && { _id: toObjectId(id) }),
+          workspace: workspace._id,
+          createdBy: toObjectId(userId),
+        });
+        return label.toObject() as LabelRecord;
       });
-      return label.toObject() as LabelRecord;
-    });
+    } catch (error) {
+      // Two retries raced: the duplicate is the id, not the name.
+      if (id) {
+        const replay = await this.findReplay(userId, workspace._id, id);
+        if (replay) return replay;
+      }
+      throw error;
+    }
   }
 
   async update(
@@ -69,12 +95,25 @@ export class LabelsService {
     dto: UpdateLabelDto,
   ): Promise<LabelRecord> {
     const label = await this.authorizeLabel(userId, labelId);
-    return this.saveUnique(() =>
+    const patch = withoutSyncFields(dto);
+    if (!Object.keys(patch).length) return label;
+    const updated = await this.saveUnique(() =>
       this.labelModel
-        .findByIdAndUpdate(label._id, dto, { new: true, runValidators: true })
+        .findOneAndUpdate(
+          { _id: label._id, ...versionFilter(dto.baseVersion) },
+          versionedUpdate(patch),
+          { new: true, runValidators: true },
+        )
         .lean<LabelRecord>()
         .exec(),
     );
+    if (!updated) {
+      // Changed on another device since this one last saw it.
+      throw versionConflict(
+        await this.labelModel.findById(label._id).lean<LabelRecord>().exec(),
+      );
+    }
+    return updated;
   }
 
   async remove(userId: string, labelId: string): Promise<void> {
@@ -84,10 +123,20 @@ export class LabelsService {
       await this.taskModel
         .updateMany(
           { workspace: label.workspace, labels: label._id },
-          { $pull: { labels: label._id } },
+          // A new version, so an offline edit of the same task's labels is
+          // merged instead of putting the deleted label back.
+          { $pull: { labels: label._id }, $inc: { version: 1 } },
           { session },
         )
         .exec();
+      await this.tombstones.record(
+        {
+          entityType: TombstoneEntity.LABEL,
+          entityId: label._id,
+          workspace: label.workspace,
+        },
+        session,
+      );
     });
     this.events.publish({
       type: 'label.deleted',
@@ -131,6 +180,26 @@ export class LabelsService {
       Permission.LABEL_MANAGE,
     );
     return label;
+  }
+
+  /** My label with this id from an earlier attempt, null if the id is free. */
+  private async findReplay(
+    userId: string,
+    workspace: Types.ObjectId,
+    id: string,
+  ): Promise<LabelRecord | null> {
+    const existing = await this.labelModel
+      .findById(id)
+      .lean<LabelRecord>()
+      .exec();
+    if (!existing) return null;
+    if (
+      String(existing.createdBy) !== userId ||
+      String(existing.workspace) !== String(workspace)
+    ) {
+      throw idInUse();
+    }
+    return existing;
   }
 
   private async saveUnique<T>(save: () => Promise<T>): Promise<T> {

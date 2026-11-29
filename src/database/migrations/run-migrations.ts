@@ -1,6 +1,7 @@
 import { workspaceModelMigration } from './001-workspace-model';
 import { multiAssigneeAndUsernamesMigration } from './002-multi-assignee-and-usernames';
 import { canonicalNamesMigration } from './003-canonical-names';
+import { syncVersionsMigration } from './004-sync-versions';
 import { Db, Migration } from './migration';
 
 /** Ordered list. Append only. */
@@ -8,6 +9,7 @@ export const MIGRATIONS: Migration[] = [
   workspaceModelMigration,
   multiAssigneeAndUsernamesMigration,
   canonicalNamesMigration,
+  syncVersionsMigration,
 ];
 
 const LEDGER = '_migrations';

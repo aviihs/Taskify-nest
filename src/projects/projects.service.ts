@@ -11,6 +11,12 @@ import { DomainEventPublisher } from '../common/events/domain-event-publisher';
 import { paginate, Paginated } from '../common/pagination/pagination';
 import { diffChanges } from '../common/utils/diff';
 import { containsInsensitive, toObjectId } from '../common/utils/query';
+import {
+  versionConflict,
+  versionedUpdate,
+  versionFilter,
+  withoutSyncFields,
+} from '../sync/versioning';
 import { Task } from '../tasks/schemas/task.schema';
 import { EMPTY_PROGRESS, Progress, progressBy } from '../tasks/task-stats';
 import {
@@ -139,11 +145,30 @@ export class ProjectsService {
       dto.dueDate === undefined ? project.dueDate : dto.dueDate,
     );
 
-    const changes = diffChanges(project, dto);
+    const patch = withoutSyncFields(dto);
+    const changes = diffChanges(project, patch);
+    if (!Object.keys(changes).length) {
+      const [unchanged] = await this.withProgress([project]);
+      return unchanged;
+    }
     const updated = await this.projectModel
-      .findByIdAndUpdate(project._id, dto, { new: true, runValidators: true })
+      .findOneAndUpdate(
+        { _id: project._id, ...versionFilter(dto.baseVersion) },
+        versionedUpdate(patch),
+        { new: true, runValidators: true },
+      )
       .lean<ProjectRecord>()
       .exec();
+    if (!updated) {
+      // Changed on another device since this one last saw it.
+      const [current] = await this.withProgress([
+        await this.projectModel
+          .findById(project._id)
+          .lean<ProjectRecord>()
+          .exec(),
+      ]);
+      throw versionConflict(current);
+    }
 
     if (Object.keys(changes).length) {
       this.events.publish({
@@ -173,7 +198,10 @@ export class ProjectsService {
     // Soft delete. Tasks become unreachable because every task access check
     // resolves its project first.
     await this.projectModel
-      .updateOne({ _id: project._id }, { deletedAt: new Date() })
+      .updateOne(
+        { _id: project._id },
+        { $set: { deletedAt: new Date() }, $inc: { version: 1 } },
+      )
       .exec();
     this.events.publish({
       type: 'project.deleted',

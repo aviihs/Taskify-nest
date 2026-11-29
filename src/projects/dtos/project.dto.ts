@@ -1,4 +1,9 @@
-import { ApiProperty, ApiPropertyOptional, PartialType } from '@nestjs/swagger';
+import {
+  ApiProperty,
+  ApiPropertyOptional,
+  IntersectionType,
+  PartialType,
+} from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
   IsDate,
@@ -10,6 +15,7 @@ import {
   MaxLength,
 } from 'class-validator';
 import { PaginationQueryDto } from '../../common/pagination/pagination';
+import { BaseVersionDto } from '../../sync/versioning';
 import { ProjectStatus } from '../schemas/project.schema';
 
 export class CreateProjectDto {
@@ -43,7 +49,10 @@ export class CreateProjectDto {
   dueDate?: Date | null;
 }
 
-export class UpdateProjectDto extends PartialType(CreateProjectDto) {}
+export class UpdateProjectDto extends IntersectionType(
+  PartialType(CreateProjectDto),
+  BaseVersionDto,
+) {}
 
 export class ListProjectsQueryDto extends PaginationQueryDto {
   @ApiPropertyOptional({ enum: ProjectStatus })

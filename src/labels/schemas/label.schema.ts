@@ -21,6 +21,10 @@ export class Label {
 
   @Prop({ type: SchemaTypes.ObjectId, ref: 'User', required: true })
   createdBy: Types.ObjectId;
+
+  /** Goes up by one on every update; devices send it back as `baseVersion`. */
+  @Prop({ type: Number, default: 1 })
+  version: number;
 }
 
 export type LabelRecord = Persisted<Label>;
@@ -31,3 +35,4 @@ LabelSchema.index(
   { workspace: 1, name: 1 },
   { unique: true, collation: { locale: 'en', strength: 2 } },
 );
+LabelSchema.index({ workspace: 1, updatedAt: 1 });

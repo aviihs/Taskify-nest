@@ -106,6 +106,10 @@ export class Task {
 
   @Prop({ type: Date, default: null })
   deletedAt: Date | null;
+
+  /** Goes up by one on every update; devices send it back as `baseVersion`. */
+  @Prop({ type: Number, default: 1 })
+  version: number;
 }
 
 export type TaskRecord = Persisted<Task>;
@@ -117,3 +121,5 @@ TaskSchema.index({ assignees: 1, deletedAt: 1, status: 1, dueDate: 1 });
 TaskSchema.index({ parentTask: 1 });
 TaskSchema.index({ labels: 1 });
 TaskSchema.index({ status: 1, dueDate: 1, dueReminderSentAt: 1 });
+// Offline sync: what changed in my projects since the last pull.
+TaskSchema.index({ project: 1, updatedAt: 1 });

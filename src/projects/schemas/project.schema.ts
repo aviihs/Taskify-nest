@@ -49,9 +49,14 @@ export class Project {
 
   @Prop({ type: Date, default: null })
   deletedAt: Date | null;
+
+  /** Goes up by one on every update; devices send it back as `baseVersion`. */
+  @Prop({ type: Number, default: 1 })
+  version: number;
 }
 
 export type ProjectRecord = Persisted<Project>;
 export const ProjectSchema = SchemaFactory.createForClass(Project);
 
 ProjectSchema.index({ workspace: 1, deletedAt: 1, status: 1 });
+ProjectSchema.index({ workspace: 1, updatedAt: 1 });

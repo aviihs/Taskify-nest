@@ -5,7 +5,17 @@ import {
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
+import { TransactionRunner } from '../common/database/transaction-runner';
+import { isDuplicateKeyError } from '../common/utils/mongo-errors';
 import { toObjectId } from '../common/utils/query';
+import { TombstoneEntity } from '../sync/schemas/tombstone.schema';
+import { TombstonesService } from '../sync/tombstones.service';
+import {
+  idInUse,
+  versionConflict,
+  versionedUpdate,
+  versionFilter,
+} from '../sync/versioning';
 import {
   CreateNoteDto,
   ListNotesQueryDto,
@@ -22,6 +32,8 @@ const MAX_NOTES_LISTED = 200;
 export class NotesService {
   constructor(
     @InjectModel(Note.name) private readonly noteModel: Model<Note>,
+    private readonly tombstones: TombstonesService,
+    private readonly tx: TransactionRunner,
   ) {}
 
   async list(userId: string, query: ListNotesQueryDto): Promise<NoteRecord[]> {
@@ -47,14 +59,28 @@ export class NotesService {
   }
 
   async create(userId: string, dto: CreateNoteDto): Promise<NoteRecord> {
+    // A retried offline create: hand back what the first attempt made.
+    if (dto.id) {
+      const replay = await this.findReplay(userId, dto.id);
+      if (replay) return replay;
+    }
     this.assertFuture(dto.remindAt);
-    const note = await this.noteModel.create({
-      user: toObjectId(userId),
-      title: dto.title,
-      description: dto.description ?? '',
-      remindAt: dto.remindAt ?? null,
-    });
-    return note.toObject() as NoteRecord;
+    try {
+      const note = await this.noteModel.create({
+        ...(dto.id && { _id: toObjectId(dto.id) }),
+        user: toObjectId(userId),
+        title: dto.title,
+        description: dto.description ?? '',
+        remindAt: dto.remindAt ?? null,
+      });
+      return note.toObject() as NoteRecord;
+    } catch (error) {
+      if (dto.id && isDuplicateKeyError(error)) {
+        const replay = await this.findReplay(userId, dto.id);
+        if (replay) return replay;
+      }
+      throw error;
+    }
   }
 
   async update(
@@ -77,22 +103,60 @@ export class NotesService {
         patch.reminderSentAt = null;
       }
     }
+    // Nothing to change: no new version, and no conflict to report.
+    if (!Object.keys(patch).length) return existing;
     const updated = await this.noteModel
-      .findOneAndUpdate({ _id: existing._id, user: existing.user }, patch, {
-        new: true,
-        runValidators: true,
-      })
+      .findOneAndUpdate(
+        {
+          _id: existing._id,
+          user: existing.user,
+          ...versionFilter(dto.baseVersion),
+        },
+        versionedUpdate(patch),
+        { new: true, runValidators: true },
+      )
       .lean<NoteRecord>()
       .exec();
-    if (!updated) throw new NotFoundException('Note not found');
+    if (!updated) {
+      // Changed on another device since this one last saw it (or deleted).
+      throw versionConflict(await this.find(userId, noteId));
+    }
     return updated;
   }
 
   async remove(userId: string, noteId: string): Promise<void> {
-    const result = await this.noteModel
-      .deleteOne({ _id: noteId, user: toObjectId(userId) })
+    const user = toObjectId(userId);
+    const deleted = await this.tx.run(async (session) => {
+      const result = await this.noteModel
+        .deleteOne({ _id: noteId, user }, { session })
+        .exec();
+      if (!result.deletedCount) return false;
+      // Lets my other devices drop it on their next sync.
+      await this.tombstones.record(
+        {
+          entityType: TombstoneEntity.NOTE,
+          entityId: toObjectId(noteId),
+          user,
+        },
+        session,
+      );
+      return true;
+    });
+    if (!deleted) throw new NotFoundException('Note not found');
+  }
+
+  /** My note with this id from an earlier attempt, null if the id is free. */
+  private async findReplay(
+    userId: string,
+    id: string,
+  ): Promise<NoteRecord | null> {
+    const existing = await this.noteModel
+      .findById(id)
+      .lean<NoteRecord>()
       .exec();
-    if (!result.deletedCount) throw new NotFoundException('Note not found');
+    if (!existing) return null;
+    if (String(existing.user) !== userId) throw idInUse();
+    return existing;
   }
 
   private async find(userId: string, noteId: string): Promise<NoteRecord> {
