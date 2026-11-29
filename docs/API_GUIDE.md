@@ -457,6 +457,19 @@ Make sure the URL has exactly one slash before `realtime`.
 
 `subscribe` answers `{ok: true}` or `{ok: false, error}`. Project events go to the project room; workspace-level events (members, invitations, labels) go to the workspace room.
 
+### Offline sync (mobile app)
+
+The app keeps tasks, notes, labels and projects on the device and syncs in the background. Everything below is optional: requests without these fields behave exactly as before.
+
+| Field / route | Where | Meaning |
+|---|---|---|
+| `id` (24-hex ObjectId) | `POST /projects/:id/tasks`, `POST /notes`, `POST /workspaces/:id/labels` | Chosen by the device. Retrying the same create returns the existing record (201) instead of a duplicate. An id that belongs to someone else's record: **409 `ID_IN_USE`**. |
+| `version` | every task, note, label and project | Starts at 1, goes up by one on every update. |
+| `baseVersion` | `PATCH /tasks/:id`, `/notes/:id`, `/labels/:id`, `/projects/:id` | The version the device last saw. If the record changed since: **409 `VERSION_CONFLICT`** with `current` (the record as it is now) in the error body. An update that changes nothing never conflicts. |
+| `GET /sync/changes?since=&limit=` | | Everything I can see that changed since `since` (omit for a full download): `workspaces` and `projectIds` (always complete: drop anything missing), changed `projects`, `tasks` (deleted ones carry `deletedAt`), `labels`, `notes`, and `deleted: {labels, notes}` ids. Send `cursor` back as the next `since`; when `hasMore` is true, call again at once. The cursor deliberately overlaps the last 30 seconds, so upsert by id. |
+
+Deleted notes and labels are remembered for 180 days (`tombstones` collection); a device offline for longer should do a full download (the app does one every 150 days).
+
 ### Chat, typing and presence
 
 Unlike the change signals above, chat events carry their data, because they go only to the people allowed to see it.
