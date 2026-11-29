@@ -22,6 +22,7 @@ import { NotificationsModule } from './notifications/notifications.module';
 import { ProjectsModule } from './projects/projects.module';
 import { RealtimeModule } from './realtime/realtime.module';
 import { SearchModule } from './search/search.module';
+import { SyncModule } from './sync/sync.module';
 import { TaskDependenciesModule } from './task-dependencies/task-dependencies.module';
 import { TasksModule } from './tasks/tasks.module';
 import { UsersModule } from './users/users.module';
@@ -56,6 +57,7 @@ import { WorkspacesModule } from './workspaces/workspaces.module';
     NotesModule,
     ChatModule,
     SearchModule,
+    SyncModule,
     DashboardModule,
     RealtimeModule,
     AiModule,

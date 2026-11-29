@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
+import { TombstonesModule } from '../sync/tombstones.module';
 import { Task, TaskSchema } from '../tasks/schemas/task.schema';
 import { WorkspacesModule } from '../workspaces/workspaces.module';
 import { LabelsController } from './labels.controller';
@@ -14,6 +15,7 @@ import { Label, LabelSchema } from './schemas/label.schema';
       { name: Task.name, schema: TaskSchema },
     ]),
     WorkspacesModule,
+    TombstonesModule,
   ],
   controllers: [LabelsController],
   providers: [LabelsService],

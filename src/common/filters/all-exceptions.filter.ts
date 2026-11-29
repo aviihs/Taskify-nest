@@ -16,6 +16,8 @@ export interface ErrorResponseBody {
   message: string | string[];
   /** Machine-readable reason, when the thrown exception provides one. */
   code?: string;
+  /** The record as it is now, on a 409 VERSION_CONFLICT (offline sync). */
+  current?: unknown;
   path: string;
   timestamp: string;
 }
@@ -34,7 +36,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
     const request = ctx.getRequest();
     const response = ctx.getResponse();
 
-    const { statusCode, message, code } = this.resolve(exception);
+    const { statusCode, message, code, current } = this.resolve(exception);
 
     if (statusCode >= HttpStatus.INTERNAL_SERVER_ERROR) {
       this.logger.error(
@@ -49,6 +51,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
       error: HttpStatus[statusCode]?.replace(/_/g, ' ') ?? 'Error',
       message,
       ...(code ? { code } : {}),
+      ...(current !== undefined ? { current } : {}),
       path: request.url,
       timestamp: new Date().toISOString(),
     };
@@ -59,6 +62,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
     statusCode: number;
     message: string | string[];
     code?: string;
+    current?: unknown;
   } {
     if (exception instanceof HttpException) {
       const res = exception.getResponse();
@@ -72,7 +76,11 @@ export class AllExceptionsFilter implements ExceptionFilter {
         typeof (res as { code?: unknown }).code === 'string'
           ? (res as { code: string }).code
           : undefined;
-      return { statusCode: exception.getStatus(), message, code };
+      const current =
+        typeof res === 'object' && res !== null && 'current' in res
+          ? (res as { current: unknown }).current
+          : undefined;
+      return { statusCode: exception.getStatus(), message, code, current };
     }
     if (isDuplicateKeyError(exception)) {
       return {

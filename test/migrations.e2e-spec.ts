@@ -72,6 +72,7 @@ describe('Migration 001: legacy data → workspace model (e2e)', () => {
       '001-workspace-model',
       '002-multi-assignee-and-usernames',
       '003-canonical-names',
+      '004-sync-versions',
     ]);
     expect(await runMigrations(db, () => undefined)).toEqual([]);
 

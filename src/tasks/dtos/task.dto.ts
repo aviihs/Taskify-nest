@@ -25,6 +25,7 @@ import {
 } from 'class-validator';
 import { TimezoneQueryDto } from '../../common/dtos/timezone-query.dto';
 import { PaginationQueryDto } from '../../common/pagination/pagination';
+import { BaseVersionDto, ClientIdDto } from '../../sync/versioning';
 import { TaskPriority, TaskStatus } from '../schemas/task.schema';
 
 /** Accepts `?status=TODO,IN_PROGRESS` as well as repeated `?status=TODO&status=DONE`. */
@@ -40,7 +41,7 @@ export const MAX_ASSIGNEES = 20;
 const toBoolean = ({ value }: { value: unknown }) =>
   value === undefined ? undefined : value === true || value === 'true';
 
-export class CreateTaskDto {
+export class CreateTaskDto extends ClientIdDto {
   @ApiProperty({ example: 'Implement login API' })
   @IsString()
   @IsNotEmpty()
@@ -111,8 +112,9 @@ export class CreateTaskDto {
   parentTaskId?: string;
 }
 
-export class UpdateTaskDto extends PartialType(
-  OmitType(CreateTaskDto, ['parentTaskId'] as const),
+export class UpdateTaskDto extends IntersectionType(
+  PartialType(OmitType(CreateTaskDto, ['parentTaskId', 'id'] as const)),
+  BaseVersionDto,
 ) {}
 
 const TASK_SORT_FIELDS = [

@@ -6,6 +6,7 @@ import { TransactionRunner } from '../common/database/transaction-runner';
 import { DomainEventPublisher } from '../common/events/domain-event-publisher';
 import { paginate, Paginated } from '../common/pagination/pagination';
 import { diffChanges } from '../common/utils/diff';
+import { isDuplicateKeyError } from '../common/utils/mongo-errors';
 import { containsInsensitive, toObjectId } from '../common/utils/query';
 import { LabelsService } from '../labels/labels.service';
 import {
@@ -14,6 +15,13 @@ import {
 } from '../projects/project-access.service';
 import { assertDateRange } from '../projects/projects.service';
 import { TaskDependency } from '../task-dependencies/schemas/task-dependency.schema';
+import {
+  idInUse,
+  versionConflict,
+  versionedUpdate,
+  versionFilter,
+  withoutSyncFields,
+} from '../sync/versioning';
 import { PUBLIC_USER_SELECT } from '../users/public-user';
 import { assertCan } from '../workspaces/workspace-access.service';
 import {
@@ -57,6 +65,11 @@ export class TasksService {
       Permission.TASK_CREATE,
     );
     const { project } = access;
+    // A retried offline create: hand back what the first attempt made.
+    if (dto.id) {
+      const replay = await this.findReplay(userId, projectId, dto.id);
+      if (replay) return replay;
+    }
     assertDateRange(dto.startDate, dto.dueDate);
 
     const parentTask = dto.parentTaskId
@@ -65,26 +78,37 @@ export class TasksService {
     const assigneeIds = dto.assigneeIds ?? [];
     await this.assertAssignable(access, assigneeIds);
 
-    const created = await this.taskModel.create({
-      title: dto.title,
-      description: dto.description,
-      status: dto.status,
-      priority: dto.priority,
-      startDate: dto.startDate,
-      dueDate: dto.dueDate,
-      estimatedHours: dto.estimatedHours,
-      workspace: project.workspace,
-      project: project._id,
-      parentTask,
-      createdBy: toObjectId(userId),
-      assignees: assigneeIds.map(toObjectId),
-      labels: await this.labels.resolveForWorkspace(
-        project.workspace,
-        dto.labelIds ?? [],
-      ),
-      position: dto.position ?? Date.now(),
-      completedAt: dto.status === TaskStatus.DONE ? new Date() : null,
-    });
+    let created;
+    try {
+      created = await this.taskModel.create({
+        ...(dto.id && { _id: toObjectId(dto.id) }),
+        title: dto.title,
+        description: dto.description,
+        status: dto.status,
+        priority: dto.priority,
+        startDate: dto.startDate,
+        dueDate: dto.dueDate,
+        estimatedHours: dto.estimatedHours,
+        workspace: project.workspace,
+        project: project._id,
+        parentTask,
+        createdBy: toObjectId(userId),
+        assignees: assigneeIds.map(toObjectId),
+        labels: await this.labels.resolveForWorkspace(
+          project.workspace,
+          dto.labelIds ?? [],
+        ),
+        position: dto.position ?? Date.now(),
+        completedAt: dto.status === TaskStatus.DONE ? new Date() : null,
+      });
+    } catch (error) {
+      // Two retries of the same create raced; the first one won.
+      if (dto.id && isDuplicateKeyError(error)) {
+        const replay = await this.findReplay(userId, projectId, dto.id);
+        if (replay) return replay;
+      }
+      throw error;
+    }
 
     this.events.publish({
       type: 'task.created',
@@ -161,7 +185,7 @@ export class TasksService {
       dto.dueDate === undefined ? task.dueDate : dto.dueDate,
     );
 
-    const { assigneeIds, labelIds, ...fields } = dto;
+    const { assigneeIds, labelIds, ...fields } = withoutSyncFields(dto);
     const patch: Partial<Task> = { ...fields };
 
     const current = task.assignees.map(String);
@@ -191,9 +215,15 @@ export class TasksService {
     if (changes.dueDate) patch.dueReminderSentAt = null;
 
     const updated = await this.taskModel
-      .findByIdAndUpdate(task._id, patch, { new: true, runValidators: true })
+      .findOneAndUpdate(
+        { _id: task._id, ...versionFilter(dto.baseVersion) },
+        versionedUpdate(patch),
+        { new: true, runValidators: true },
+      )
       .lean<TaskRecord>()
       .exec();
+    // Changed on another device since this one last saw it.
+    if (!updated) throw versionConflict(await this.getView(task._id));
 
     this.events.publish({
       type: 'task.updated',
@@ -231,7 +261,7 @@ export class TasksService {
       await this.taskModel
         .updateMany(
           { _id: { $in: ids }, deletedAt: null },
-          { deletedAt: now },
+          { $set: { deletedAt: now }, $inc: { version: 1 } },
           { session },
         )
         .exec();
@@ -317,6 +347,30 @@ export class TasksService {
       filter.$or = [{ title: regex }, { description: regex }];
     }
     return filter;
+  }
+
+  /**
+   * The task an earlier attempt of the same offline create already made, or
+   * null if the id is free. An id taken by anything else is refused.
+   */
+  private async findReplay(
+    userId: string,
+    projectId: string,
+    id: string,
+  ): Promise<TaskView | null> {
+    const existing = await this.taskModel
+      .findById(id)
+      .select('createdBy project deletedAt')
+      .lean<TaskRecord>()
+      .exec();
+    if (!existing) return null;
+    if (
+      String(existing.createdBy) !== userId ||
+      String(existing.project) !== projectId
+    ) {
+      throw idInUse();
+    }
+    return this.getView(existing._id);
   }
 
   /** Subtasks live in the same project and nest one level deep, so trees can never cycle. */

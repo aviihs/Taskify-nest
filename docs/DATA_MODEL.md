@@ -276,6 +276,12 @@ One document per domain event, written by `ActivityService` and never updated.
 | clientId | string \| null | The device's idempotency key; unique per sender |
 | createdAt | Date | Server clock; no `updatedAt` (messages are immutable) |
 
+### `tombstones`: deletions for offline devices
+
+`{entityType: "note" | "label", entityId, workspace → workspaces | null, user → users | null, deletedAt}`. Written in the same transaction as a note or label hard delete, so `GET /sync/changes` can tell offline devices what disappeared. Tasks and projects are soft deleted and need none. A TTL index removes entries after 180 days.
+
+**Versions.** `tasks`, `notes`, `labels` and `projects` carry `version` (number, default 1), incremented on every update. Migration `004-sync-versions` gave existing documents `version: 1` without touching `updatedAt`.
+
 ### `presence_sessions`: live sockets
 
 `{user → users, socketId (unique), instanceId, lastSeenAt}`. One row per connected `/realtime` socket, refreshed every 30 s by the API instance that holds it. A row older than 90 s is stale and is swept. A TTL index deletes anything older than an hour as a backstop. A user's chosen availability is `users.availability` (`ONLINE` | `OFFLINE`, default `ONLINE`).

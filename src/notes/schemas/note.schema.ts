@@ -27,6 +27,10 @@ export class Note {
   @Prop({ type: Date, default: null })
   reminderSentAt: Date | null;
 
+  /** Goes up by one on every update; devices send it back as `baseVersion`. */
+  @Prop({ type: Number, default: 1 })
+  version: number;
+
   createdAt: Date;
   updatedAt: Date;
 }
@@ -38,3 +42,5 @@ export const NoteSchema = SchemaFactory.createForClass(Note);
 NoteSchema.index({ user: 1, remindAt: 1 });
 // The reminder sweep.
 NoteSchema.index({ reminderSentAt: 1, remindAt: 1 });
+// Offline sync: my notes changed since the last pull.
+NoteSchema.index({ user: 1, updatedAt: 1 });

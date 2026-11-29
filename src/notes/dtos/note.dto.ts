@@ -1,4 +1,10 @@
-import { ApiProperty, ApiPropertyOptional, PartialType } from '@nestjs/swagger';
+import {
+  ApiProperty,
+  ApiPropertyOptional,
+  IntersectionType,
+  OmitType,
+  PartialType,
+} from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
 import {
   IsDate,
@@ -9,12 +15,13 @@ import {
   MaxLength,
   ValidateIf,
 } from 'class-validator';
+import { BaseVersionDto, ClientIdDto } from '../../sync/versioning';
 import { MAX_NOTE_DESCRIPTION, MAX_NOTE_TITLE } from '../schemas/note.schema';
 
 const trim = ({ value }: { value: unknown }) =>
   typeof value === 'string' ? value.trim() : value;
 
-export class CreateNoteDto {
+export class CreateNoteDto extends ClientIdDto {
   @ApiProperty({ example: 'Call the printer', maxLength: MAX_NOTE_TITLE })
   @Transform(trim)
   @IsString()
@@ -41,7 +48,10 @@ export class CreateNoteDto {
   remindAt?: Date | null;
 }
 
-export class UpdateNoteDto extends PartialType(CreateNoteDto) {}
+export class UpdateNoteDto extends IntersectionType(
+  PartialType(OmitType(CreateNoteDto, ['id'] as const)),
+  BaseVersionDto,
+) {}
 
 export const NOTE_SCOPES = ['upcoming', 'all'] as const;
 export type NoteScope = (typeof NOTE_SCOPES)[number];
