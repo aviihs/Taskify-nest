@@ -12,8 +12,10 @@ export const env = {
     .split(',')
     .map((origin) => origin.trim())
     .filter(Boolean),
-  /** Public URL of the web app, used to build links in emails. */
-  appUrl: process.env.APP_URL ?? 'https://taskify.app',
+  /** Public URL of the web app, used to build links in emails. No trailing slash. */
+  appUrl: (process.env.APP_URL || 'https://web.taskify.bhusalshiva.com.np')
+    .trim()
+    .replace(/\/+$/, ''),
   uploadDir: process.env.UPLOAD_DIR ?? './uploads',
   /**
    * Firebase service account for push notifications: a path to the JSON key

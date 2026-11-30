@@ -1,3 +1,5 @@
+import { env } from '../config/env.config';
+
 export interface EmailContent {
   subject: string;
   text: string;
@@ -13,15 +15,29 @@ const escapeHtml = (value: string): string =>
       ] as string),
   );
 
+/** The live web app, shown in every email. */
+const appLink = (): { url: string; label: string } => ({
+  url: env.appUrl,
+  label: env.appUrl.replace(/^https?:\/\//, ''),
+});
+
+/** Plain-text footer: where to find Taskify. */
+const textFooter = (): string => `\n\nTaskify: ${appLink().url}`;
+
 function layout(title: string, body: string, footerNote: string): string {
+  const app = appLink();
+  const href = encodeURI(app.url);
   return `
   <div style="font-family: Arial, sans-serif; background-color: #f4f7fb; padding: 40px 20px;">
     <div style="max-width: 500px; margin: auto; background: white; border-radius: 12px; padding: 30px; box-shadow: 0 4px 15px rgba(0,0,0,0.08); text-align: center;">
-      <h2 style="color: #2563eb; margin-bottom: 10px;">🚀 Taskify</h2>
+      <h2 style="margin-bottom: 10px;"><a href="${href}" style="color: #2563eb; text-decoration: none;">🚀 Taskify</a></h2>
       <h3 style="color: #333;">${title}</h3>
       ${body}
       <p style="color: #999; font-size: 13px; margin-top: 30px;">${footerNote}</p>
       <hr style="border:none; border-top:1px solid #eee; margin:25px 0;">
+      <p style="font-size:13px; margin: 0 0 8px;"><a href="${href}" style="color:#2563eb; text-decoration:none; font-weight:600;">Open Taskify</a> <span style="color:#aaa;">· ${escapeHtml(
+    app.label,
+  )}</span></p>
       <p style="color:#aaa; font-size:12px;">© ${new Date().getFullYear()} Taskify. All rights reserved.</p>
     </div>
   </div>`;
@@ -77,7 +93,7 @@ export function otpEmail({
 
   return {
     subject: copy.subject,
-    text: `Hello ${firstName}, your Taskify verification code is ${otp}. This code expires in ${expiresInMinutes} minutes.`,
+    text: `Hello ${firstName}, your Taskify verification code is ${otp}. This code expires in ${expiresInMinutes} minutes.${textFooter()}`,
     html: layout(copy.title, body, copy.ignore),
   };
 }
@@ -109,7 +125,7 @@ export function invitationEmail({
 
   return {
     subject: `You're invited to ${workspaceName} on Taskify`,
-    text: `${inviterName} invited you to join ${workspaceName} on Taskify as ${role}. Open ${acceptUrl} to respond.`,
+    text: `${inviterName} invited you to join ${workspaceName} on Taskify as ${role}. Open ${acceptUrl} to respond.${textFooter()}`,
     html: layout(
       'Workspace Invitation',
       body,
